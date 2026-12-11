@@ -444,6 +444,65 @@ require example.com v0.0.0-00010101000000-000000000000
 	})
 }
 
+func TestIgnoreWorkspaceSiblingMissingRequires(t *testing.T) {
+	const files = `
+-- go.work --
+go 1.18
+
+use (
+	./a
+	./sibling
+)
+-- a/go.mod --
+module a.com
+
+go 1.18
+
+replace sibling.com => ../sibling
+
+replace ext.com => ../ext
+-- a/main.go --
+package main
+
+import "sibling.com/pkg"
+import "ext.com/pkg2"
+
+var _, _ = pkg.Name, pkg2.Name
+-- sibling/go.mod --
+module sibling.com
+
+go 1.18
+-- sibling/pkg/pkg.go --
+package pkg
+
+const Name = "Sibling"
+-- ext/go.mod --
+module ext.com
+
+go 1.18
+-- ext/pkg2/pkg2.go --
+package pkg2
+
+const Name = "Ext"
+`
+
+	Run(t, files, func(t *testing.T, env *Env) {
+		env.OpenFile("a/go.mod")
+		env.OpenFile("a/main.go")
+		var modDiags, mainDiags protocol.PublishDiagnosticsParams
+		env.AfterChange(
+			Diagnostics(env.AtRegexp("a/main.go", `"ext.com/pkg2"`), WithMessage("ext.com is not in your go.mod file")),
+			ReadDiagnostics("a/go.mod", &modDiags),
+			ReadDiagnostics("a/main.go", &mainDiags),
+		)
+		for _, diag := range append(modDiags.Diagnostics, mainDiags.Diagnostics...) {
+			if strings.Contains(diag.MessageString(), "sibling.com") {
+				t.Fatalf("unexpected diagnostic for workspace sibling module: %v", diag)
+			}
+		}
+	})
+}
+
 func TestIndirectDependencyFix(t *testing.T) {
 	const mod = `
 -- a/go.mod --

@@ -156,13 +156,26 @@ func modTidyDiagnostics(ctx context.Context, snapshot *Snapshot, pm *ParsedModul
 		missing         = make(map[string]*modfile.Require, len(ideal.Require))
 		wrongDirectness = make(map[string]*modfile.Require, len(pm.File.Require))
 	)
+	var workspaceMods map[string]bool
+	if snapshot.View().Type() == GoWorkView {
+		workspaceMods = make(map[string]bool)
+		for _, modURI := range snapshot.View().ModFiles() {
+			if fh, err := snapshot.ReadFile(ctx, modURI); err == nil {
+				if wpm, err := snapshot.ParseMod(ctx, fh); err == nil && wpm.File != nil && wpm.File.Module != nil {
+					workspaceMods[wpm.File.Module.Mod.Path] = true
+				}
+			}
+		}
+	}
 	for _, req := range pm.File.Require {
 		unused[req.Mod.Path] = req
 	}
 	for _, req := range ideal.Require {
 		origReq := unused[req.Mod.Path]
 		if origReq == nil {
-			missing[req.Mod.Path] = req
+			if !workspaceMods[req.Mod.Path] {
+				missing[req.Mod.Path] = req
+			}
 			continue
 		} else if origReq.Indirect != req.Indirect {
 			wrongDirectness[req.Mod.Path] = origReq
