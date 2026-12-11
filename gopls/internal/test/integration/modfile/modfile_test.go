@@ -503,6 +503,63 @@ const Name = "Ext"
 	})
 }
 
+func TestRemoveUnusedDependencyPreservesSuppressedWorkspaceSibling(t *testing.T) {
+	const files = `
+-- go.work --
+go 1.18
+
+use (
+	./a
+	./sibling
+)
+-- a/go.mod --
+module a.com
+
+go 1.18
+
+require unused.com v0.0.0-00010101000000-000000000000
+
+replace sibling.com => ../sibling
+
+replace unused.com => ../unused
+-- a/main.go --
+package main
+
+import "sibling.com/pkg"
+
+var _ = pkg.Name
+-- sibling/go.mod --
+module sibling.com
+
+go 1.18
+-- sibling/pkg/pkg.go --
+package pkg
+
+const Name = "Sibling"
+-- unused/go.mod --
+module unused.com
+
+go 1.18
+`
+
+	Run(t, files, func(t *testing.T, env *Env) {
+		env.OpenFile("a/go.mod")
+		var d protocol.PublishDiagnosticsParams
+		env.AfterChange(
+			Diagnostics(env.AtRegexp("a/go.mod", `require unused\.com`), WithMessage("unused.com is not used in this module")),
+			ReadDiagnostics("a/go.mod", &d),
+		)
+		env.ApplyQuickFixes("a/go.mod", d.Diagnostics)
+		got := env.BufferText("a/go.mod")
+		if strings.Contains(got, "unused.com v0.0.0") {
+			t.Fatalf("unused.com require was not removed:\n%s", got)
+		}
+		if strings.Contains(got, "require sibling.com") || strings.Contains(got, "sibling.com v0.0.0") {
+			t.Fatalf("suppressed workspace sibling was unexpectedly added to a/go.mod:\n%s", got)
+		}
+	})
+}
+
 func TestIndirectDependencyFix(t *testing.T) {
 	const mod = `
 -- a/go.mod --

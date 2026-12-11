@@ -170,10 +170,13 @@ func modTidyDiagnostics(ctx context.Context, snapshot *Snapshot, pm *ParsedModul
 	for _, req := range pm.File.Require {
 		unused[req.Mod.Path] = req
 	}
+	suppressedMissing := false
 	for _, req := range ideal.Require {
 		origReq := unused[req.Mod.Path]
 		if origReq == nil {
-			if !workspaceMods[req.Mod.Path] {
+			if workspaceMods[req.Mod.Path] {
+				suppressedMissing = true
+			} else {
 				missing[req.Mod.Path] = req
 			}
 			continue
@@ -212,7 +215,7 @@ func modTidyDiagnostics(ctx context.Context, snapshot *Snapshot, pm *ParsedModul
 	// run the Go command.
 	//
 	// See also the documentation for command.RemoveDependencyArgs.OnlyDiagnostic.
-	onlyDiagnostic := len(diagnostics) == 0 && len(unused) == 1
+	onlyDiagnostic := len(diagnostics) == 0 && !suppressedMissing && len(unused) == 1
 	for _, req := range unused {
 		srcErr, err := unusedDiagnostic(pm.Mapper, req, onlyDiagnostic)
 		if err != nil {
