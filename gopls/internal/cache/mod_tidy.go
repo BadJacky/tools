@@ -156,13 +156,29 @@ func modTidyDiagnostics(ctx context.Context, snapshot *Snapshot, pm *ParsedModul
 		missing         = make(map[string]*modfile.Require, len(ideal.Require))
 		wrongDirectness = make(map[string]*modfile.Require, len(pm.File.Require))
 	)
+	var workspaceMods map[string]bool
+	if snapshot.View().Type() == GoWorkView {
+		workspaceMods = make(map[string]bool)
+		for _, modURI := range snapshot.View().ModFiles() {
+			if fh, err := snapshot.ReadFile(ctx, modURI); err == nil {
+				if wpm, err := snapshot.ParseMod(ctx, fh); err == nil && wpm.File != nil && wpm.File.Module != nil {
+					workspaceMods[wpm.File.Module.Mod.Path] = true
+				}
+			}
+		}
+	}
 	for _, req := range pm.File.Require {
 		unused[req.Mod.Path] = req
 	}
+	suppressedMissing := false
 	for _, req := range ideal.Require {
 		origReq := unused[req.Mod.Path]
 		if origReq == nil {
-			missing[req.Mod.Path] = req
+			if workspaceMods[req.Mod.Path] {
+				suppressedMissing = true
+			} else {
+				missing[req.Mod.Path] = req
+			}
 			continue
 		} else if origReq.Indirect != req.Indirect {
 			wrongDirectness[req.Mod.Path] = origReq
@@ -199,7 +215,7 @@ func modTidyDiagnostics(ctx context.Context, snapshot *Snapshot, pm *ParsedModul
 	// run the Go command.
 	//
 	// See also the documentation for command.RemoveDependencyArgs.OnlyDiagnostic.
-	onlyDiagnostic := len(diagnostics) == 0 && len(unused) == 1
+	onlyDiagnostic := len(diagnostics) == 0 && !suppressedMissing && len(unused) == 1
 	for _, req := range unused {
 		srcErr, err := unusedDiagnostic(pm.Mapper, req, onlyDiagnostic)
 		if err != nil {
@@ -223,13 +239,16 @@ func missingModuleDiagnostics(ctx context.Context, snapshot *Snapshot, pm *Parse
 	}
 
 	// Add diagnostics for missing modules anywhere they are imported in the
-	// workspace.
+	// module.
 	metas, err := snapshot.WorkspaceMetadata(ctx)
 	if err != nil {
 		return nil, err
 	}
 	// TODO(adonovan): opt: opportunities for parallelism abound.
 	for _, mp := range metas {
+		if mp.Module == nil || mp.Module.GoMod == "" || protocol.URIFromPath(mp.Module.GoMod) != pm.URI {
+			continue
+		}
 		// Read both lists of files of this package.
 		//
 		// Parallelism is not necessary here as the files will have already been
