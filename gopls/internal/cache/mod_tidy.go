@@ -109,7 +109,7 @@ func modTidyImpl(ctx context.Context, snapshot *Snapshot, pm *ParsedModule) (*Ti
 	defer cleanup()
 
 	args := []string{"tidy", "-modfile=" + filepath.Join(tempDir, "go.mod")}
-	inv, cleanupInvocation, err := snapshot.GoCommandInvocation(NoNetwork, pm.URI.DirPath(), "mod", args, "GOWORK=off")
+	inv, cleanupInvocation, err := snapshot.GoCommandInvocation(NoNetwork, pm.URI.DirPath(), "mod", args, "GOWORK=off", "GONOPROXY=none")
 	if err != nil {
 		return nil, err
 	}
